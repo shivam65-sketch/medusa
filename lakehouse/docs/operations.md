@@ -17,6 +17,10 @@ How the platform runs day to day, and what to do when something goes wrong.
 
 A failed scheduled run sends GitHub's failure email.
 
+**Keep the workspace in use:** log in to the Databricks website at least every 3 days. After about 4 days
+without a visit, Databricks blocks compute and the daily load fails at bronze (see
+[When Databricks blocks compute](#when-databricks-blocks-compute)).
+
 ## Common tasks
 
 All `databricks` commands run from the `lakehouse/` folder.
@@ -137,7 +141,7 @@ and it replaces the repair.
 |---|---|---|
 | `default auth: cannot configure default credentials`, and the `env:` section shows `DATABRICKS_HOST:` with nothing after it | The secrets are missing or saved in the wrong place | Settings → Secrets and variables → **Actions** → **Secrets** tab → *Repository secrets* must list `DATABRICKS_HOST` and `DATABRICKS_TOKEN` |
 | `403` / invalid access token on upload | The GitHub token expired or was revoked | Create a new token, update the `DATABRICKS_TOKEN` secret (see below), re-run |
-| Transform: *Load new landing files into bronze* fails with `RESOURCE_EXHAUSTED: Cannot create the resource, please try again later`; the log job warns too | Databricks won't start compute for the workspace (Free Edition's daily limit, which isn't published; see **Costs and limits**) | Nothing is lost: the files stay in the landing volume. Wait a few hours, then open the run → **Re-run failed jobs** (not **Run workflow**, which starts a new run for another day). Or leave it: the next daily run takes both days through. Afterwards, **Lakehouse log run** from that day fills in the log rows |
+| Transform: *Load new landing files into bronze* fails within seconds (`Process completed with exit code 1`); the bronze pipeline's update says `RESOURCE_EXHAUSTED: Cannot create the resource, please try again later`; the SQL warehouse answers *The request could not be processed by the warehouse*; the log job warns | Nobody has used the Databricks website for about 4 days, so Databricks blocked compute for the workspace (see [When Databricks blocks compute](#when-databricks-blocks-compute)) | Log in to the Databricks website (if it asks to contact the admin to unblock, click the workspace link under the message), check `SELECT 1` works, then open the run → **Re-run failed jobs** (not **Re-run all jobs** or **Run workflow**: after midnight UTC they download a different day). Or log in and leave it: the next daily run takes both days through. Afterwards, **Lakehouse log run** from that day fills in the log rows. Nothing is lost: the files stay in the landing volume |
 | Download step: `NOT READY ... no files yet` or `NOT READY ... coins have metrics but no candles yet` | Binance hasn't finished publishing the day. Nothing was uploaded. | Later the same day: open the run → **Re-run failed jobs**. The whole load runs again from the start. |
 | Download step: `FAILED ... Connection reset by peer` or a timeout | The network dropped 4 times in a row for one file (each file is tried 4 times) | **Re-run failed jobs** |
 | Download step: `FAILED ... checksum mismatch` | A file was damaged in transfer | Re-run; if it repeats, the file on Binance's side is broken: report and skip the day |
@@ -166,6 +170,121 @@ and it replaces the repair.
 | **Copy MEDUSA's failures** warns `MEDUSA answered 503` | MEDUSA has no `OPS_EXPORT_TOKEN` secret | Save it in Cloudflare (Secrets below) |
 | **Copy MEDUSA's failures** warns that MEDUSA's highest id is below the one copied | MEDUSA's `app_logs` or `server_events` was made again, so its ids started over | Rows with ids at or below the highest copied are not copied; later ones are. The rows already in Databricks stay |
 | `daily_etl_status` shows **missing** for a day | The scheduled daily load never ran that day (GitHub skipped or paused it) | Run **Lakehouse daily load** by hand for that day (it shows as a manual run) |
+
+## When Databricks blocks compute
+
+**In one line:** if nobody has used the Databricks website for about 4 days, Databricks blocks compute
+for the workspace, and the daily load fails at bronze until someone logs in on the website.
+
+**Like** a gym that freezes a membership nobody has used for a while: the door stays locked, whatever
+the timetable says, until the member shows up at the desk once. MEDUSA's automatic runs don't count as
+showing up.
+
+Databricks doesn't document this. It was worked out on 20 November 2026 from the workspace's own records
+(the evidence is below), after the daily load had failed this way on 9, 14, 15 and 20 November.
+
+### What you see
+
+| Where | What it shows |
+|---|---|
+| GitHub, the daily load | Transform → step **Load new landing files into bronze** fails after a few seconds. The summary only says `Process completed with exit code 1`. The jobs before it (`load`, `recheck`) are green |
+| Databricks → **Jobs & Pipelines** → lakehouse-bronze | The newest update and its automatic retries (about 6 in 10 minutes) all failed: `Failed to create a cluster because you've exceeded resource limits: RESOURCE_EXHAUSTED: Cannot create the resource, please try again later.` |
+| Any query (SQL editor, dbt, the command line) | *The request could not be processed by the warehouse* |
+| The run's `log` job | Its step **Write this run to the ETL log tables** warns: it can't reach the warehouse, so the run is missing from `ops.logs` |
+| Logging in to the Databricks website | A page asking to contact the admin to unblock, with the workspace's name as a link under the message |
+| MEDUSA's Markets page | Stays on the last day loaded before the block |
+
+**Nothing is lost.** The day's files are already in the landing volume (the `load` job finished before
+bronze), and bronze reads only the files it hasn't loaded yet, so the first run that gets compute takes
+every waiting day through.
+
+### What to do
+
+1. Log in to the Databricks website. If it asks to contact the admin to unblock, click the workspace link
+   under the message: the owner is the admin, and opening the workspace lifts the block.
+2. Check that compute is back: in the SQL editor, `SELECT 1` returns `1`. Or, in PowerShell from
+   `lakehouse/`:
+   ```
+   python -c "from ops.databricks_sql import warehouse_id, run; print(run(warehouse_id(), 'SELECT 1 AS ok'))"
+   ```
+   `[{'ok': '1'}]` means it's back; `The request could not be processed by the warehouse` means it is
+   still blocked.
+3. GitHub → **Actions** → the failed run → **Re-run failed jobs**. Not **Re-run all jobs** and not
+   **Run workflow**: the download works out "yesterday" when it runs, so after midnight UTC both fetch a
+   different day. Or don't re-run at all: the next scheduled run takes both days through.
+4. If the run's rows are missing from `ops.logs`: **Actions** → **Lakehouse log run** → Run workflow, from
+   that day.
+
+### How to prevent it
+
+- Log in to the Databricks website at least every 3 days. Opening the workspace is probably enough;
+  running `SELECT 1` in the SQL editor certainly is.
+- Don't automate logins. It works against what the block is for (Free Edition is for people using it
+  themselves), and it would mean storing the password where it doesn't belong.
+- Only a paid Databricks plan rules it out completely.
+
+### The evidence
+
+Three things were compared: every refusal; every login on the website in Databricks' audit log
+(`system.access.audit`, action `oidcBrowserLogin`); and what used the SQL warehouse, by tool
+(`system.query.history`, column `client_application`). All times are UTC.
+
+| Block | Last hands-on use before it | Runs that still worked | Refused | What ended it |
+|---|---|---|---|---|
+| 1 | Website login 4 Nov 11:41; a Databricks job started by hand 5 Nov 02:16 | Up to 8 Nov 18:24 (3.7 days after the job) | 9 Nov: the warehouse from at least 19:02, the 23:02 run at bronze (4.7 days) | Website login 10 Nov 00:33 (SQL editor at 00:34); **Re-run failed jobs** at 00:35 worked |
+| 2 | Website login 10 Nov 00:33 | 13 Nov 20:32 (3.8 days) | 14 Nov 18:51–19:01 (4.8 days) and 15 Nov 19:30–19:41 (5.8 days), 6 tries each | Website login 16 Nov 16:52 (SQL editor 16:56–16:59); that night's run (22:56) took 13, 14 and 15 Nov through |
+| 3 | Website login 16 Nov 16:52 | 17, 18 and 19 Nov, the last at 21:41 (3.2 days) | 20 Nov from 21:25 (4.2 days); still at 22:58, 23:08 and 23:32 | Website login at about 23:36 (the unblock page); `SELECT 1` in the SQL editor worked at 23:37:07, and the command-line check 12 seconds later |
+
+The pattern:
+
+- Runs worked up to 3.8 days after the last hands-on use, and were refused from 4.2 days.
+- The block never cleared by itself (on 20 November it was still there more than 2 hours later), and each
+  time it cleared within minutes of a login on the website.
+- The daily runs from GitHub went on every day in between and didn't keep the workspace open, so automated
+  use doesn't count.
+- A job started by hand seems to count: if only website logins counted, the 8 November run (4.3 days after
+  the 4 November login) should have been refused, and it wasn't. Whether command-line use from a person's
+  computer counts isn't known.
+
+What else was checked, and ruled out:
+
+| Possible cause | Why it isn't |
+|---|---|
+| MEDUSA used too much | `system.billing.usage` shows a few DBUs a day, the same on good and bad days. On 14 November nothing at all had run before the refused run |
+| The time of day | The runs of 17–19 November started at 21:28–21:49 and worked; 20 November's at 21:25 was refused |
+| MEDUSA's code | No commit between 10 and 20 November; the same code worked on the days in between |
+| The tokens' permissions | Databricks narrowed every token to what it had used (auto-scoping, from 19 November), but the refusals began on 9 November, on 20 November the token still started the pipeline, and a missing permission is refused with *permission denied*, not `RESOURCE_EXHAUSTED` |
+| A Databricks outage or a shortage of shared machines | It never cleared on its own, and always within minutes of a login |
+
+Databricks also has a fair-use policy for Free Edition whose limits aren't published; going over them can
+stop compute for the rest of the day. That hasn't been seen here.
+
+To check the evidence again (the audit rows arrive with some delay, the usage rows hours late):
+
+```sql
+-- When the owner logged in on the website
+SELECT event_time, action_name
+FROM system.access.audit
+WHERE action_name IN ('oidcBrowserLogin', 'logout')
+  AND event_time >= current_date() - INTERVAL 30 DAYS
+ORDER BY event_time;
+
+-- What used the SQL warehouse, by day and tool: Databricks Dbt and Databricks CLI are mostly the daily
+-- load; Databricks SQL Editor and Databricks Jobs are a person's work
+SELECT to_date(start_time) AS day, client_application, COUNT(*) AS queries,
+       date_format(MIN(start_time), 'HH:mm') AS first_utc
+FROM system.query.history
+WHERE start_time >= current_date() - INTERVAL 30 DAYS
+GROUP BY 1, 2
+ORDER BY 1, 4;
+
+-- Compute used each day
+SELECT usage_date, billing_origin_product AS used_by, ROUND(SUM(usage_quantity), 1) AS dbus
+FROM system.billing.usage
+WHERE usage_date >= current_date() - INTERVAL 7 DAYS
+GROUP BY usage_date, billing_origin_product
+ORDER BY usage_date, dbus DESC;
+```
 
 ## When a number on MEDUSA's Markets page looks wrong
 
@@ -226,7 +345,9 @@ A calculation window shows the server's message in its save form. Nothing is hal
 
 | Date | What happened | Cause | Fix |
 |---|---|---|---|
-| 2026-11-09 | The scheduled daily load (8 November's data) started at 23:02 UTC and failed at bronze: Databricks wouldn't start compute (`RESOURCE_EXHAUSTED`). The SQL warehouse had already refused a query at 19:02 UTC. The Markets page stayed on 7 November until the re-run. | Databricks stopped compute for the workspace. MEDUSA's use the days before was small and steady (3.9–6.6 DBUs a day) and the status page showed no incident, so what set it off on Databricks' side isn't known ([issue 47](../../docs/issue-log.md#issue-47)). | **Re-run failed jobs** at 00:35 UTC on 10 November: built, tested and published; **Lakehouse log run** filled in the missed log rows. No code change. |
+| 2026-11-20 | The scheduled daily load (19 November's data) failed at bronze at 21:25 UTC: `RESOURCE_EXHAUSTED`, 6 tries in 10 minutes. The SQL warehouse refused queries at 22:58, 23:08 and 23:32 UTC. The Markets page stayed on 18 November. | Nobody had used the Databricks website since 16 November 16:52 UTC (4.2 days), so Databricks had blocked compute ([When Databricks blocks compute](#when-databricks-blocks-compute)). Found this day by comparing the refusals of 9, 14, 15 and 20 November with the website logins in Databricks' audit log. | The owner logged in on the website at about 23:36 UTC: the page asked to contact the admin to unblock, and the workspace link under the message opened the workspace. `SELECT 1` in the SQL editor worked at 23:37, and the command-line check 12 seconds later. Not re-run: left to the next daily run, which takes 19 and 20 November through. No code change. |
+| 2026-11-14 | The scheduled daily loads of 14 and 15 November (13 and 14 November's data) failed at bronze with `RESOURCE_EXHAUSTED`: 6 tries each, 18:51–19:01 and 19:30–19:41 UTC. The Markets page stayed on 12 November. | Nobody had used the Databricks website since 10 November 00:33 UTC (4.8 and 5.8 days), so Databricks had blocked compute ([When Databricks blocks compute](#when-databricks-blocks-compute); found on 20 November). | The owner logged in on the website on 16 November at 16:52 UTC (SQL editor), which lifted the block; that night's run (22:56 UTC) took 13, 14 and 15 November through. Nothing re-run, no code change. |
+| 2026-11-09 | The scheduled daily load (8 November's data) started at 23:02 UTC and failed at bronze: Databricks wouldn't start compute (`RESOURCE_EXHAUSTED`). The SQL warehouse had already refused a query at 19:02 UTC. The Markets page stayed on 7 November until the re-run. | Nobody had used the Databricks website since 4 November 11:41 UTC; the last hands-on work was a job started by hand early on 5 November (4.7 days before). Databricks blocks compute for a workspace nobody has visited for about 4 days ([When Databricks blocks compute](#when-databricks-blocks-compute)). That was only found on 20 November, so [issue 47](../../docs/issue-log.md#issue-47) calls the cause unknown. | The owner logged in on the website at 00:33 UTC on 10 November, which lifted the block (not known at the time); **Re-run failed jobs** at 00:35 UTC then built, tested and published; **Lakehouse log run** filled in the missed log rows. No code change. |
 | 2026-10-28 | Binance's daily archive left out every coin's candles for 2026-10-28; its metrics and raw trades were there, and the days either side came on time. The runs of 29 October stopped at the download check. The next day's run loaded the 29th, and everything looked healthy: gold had no row for the 28th, the 29th had no daily returns, and no test or page showed it. Found by a person's query on 31 October. | Tests look at rows that exist, a daily load only fetches its own day, and the recheck only covers days with a manifest. The source's gap is Binance's; ours was not noticing. | `gold.missing_days`, a warning test, a warning on the Markets page and a daily catch-up for the last 7 days ([ADR-036](decisions.md#adr-036-a-missing-day-is-found-against-the-calendar-shown-on-the-page-and-tried-again-for-a-week)). The day itself: October's monthly file skips it too, so on 4 November it was rebuilt from Binance's trades with **Lakehouse repair day** ([step 32b](steps/32b-repair-a-day.md)): 886 markets, 751 from trades and 135 dead contracts flat, every minute there. |
 | 2026-10-25 | The first real save, version 2 of `bitcoin`, was removed by hand in the Databricks SQL editor (a `DELETE` of version 2 and an `UPDATE` making version 1 current again). MEDUSA kept running version 2 until **Lakehouse transform** republished the definitions at 05:46 UTC. | MEDUSA's copy changes only with a save from the page or a publish, so a hand change in Databricks waited for the next publish. | Undo now means **Use this version again**, which saves the old SQL as the next version; the owner's **Reload** brings any hand change to MEDUSA in seconds ([step 28](steps/28-editing-the-definitions.md)). |
 | 2026-10-21 | The first scheduled daily load (for 2026-10-20) failed in the download step: `FAILED metrics ATHUSDT 2026-10-20: [Errno 104] Connection reset by peer` (1,527 saved, 280 missing, 1 failed). Re-run at 21:51 UTC: all 872 coins loaded and every test passed; no data was lost. | 1. The downloader retried a connection that failed to open, but not one that dropped mid-download. 2. GitHub started the 06:00 schedule at 11:19, before Binance had finished publishing: 88 coins' candle files appeared only at 11:55. Without the network error, the day would have loaded without those coins. | Mid-download errors are retried; the schedule moved to 13:00 UTC; the download step refuses a day that isn't fully published ([ADR-021](decisions.md#adr-021-load-a-day-only-after-binance-has-finished-publishing-it)). |
@@ -285,19 +406,10 @@ saving; it can only be replaced.
 ## Costs and limits
 
 Everything runs on free plans: GitHub Actions (public repository), Databricks Free Edition and
-Binance's public archive. If Databricks' daily fair-use quota is exceeded, compute stops for the
-rest of the day; data is kept and work continues the next day.
+Binance's public archive. Free Edition has a fair-use policy whose limits aren't published; going over
+them can stop compute for the rest of the day (data is kept). That hasn't been seen here: MEDUSA uses a
+few DBUs a day.
 
-Databricks publishes neither the quota nor when it resets. On 9 November (issue 47) a refusal looked like this:
-the bronze pipeline failed with `RESOURCE_EXHAUSTED: Cannot create the resource, please try again later` and the
-SQL warehouse answered *The request could not be processed by the warehouse*. Compute was refused from at least
-19:02 UTC and was back by 00:35 UTC, though MEDUSA had used only 3.9–6.6 DBUs a day before it. To see what used
-compute each day (the rows arrive hours late):
-
-```sql
-SELECT usage_date, billing_origin_product AS used_by, ROUND(SUM(usage_quantity), 1) AS dbus
-FROM system.billing.usage
-WHERE usage_date >= current_date() - INTERVAL 7 DAYS
-GROUP BY usage_date, billing_origin_product
-ORDER BY usage_date, dbus DESC;
-```
+The refusals of 9, 14, 15 and 20 November 2026 were a different block, for a workspace nobody had used on
+the website for about 4 days: see [When Databricks blocks compute](#when-databricks-blocks-compute), which
+also has the query for the compute used each day.
