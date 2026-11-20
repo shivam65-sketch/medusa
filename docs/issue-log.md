@@ -16,7 +16,7 @@ The entries before 2026-10-31 were written afterwards, from the records of the w
 
 | Id | Reported | Area | What was seen | Kind | State |
 |---|---|---|---|---|---|
-| [47](#issue-47) | 2026-11-10 | Lakehouse | The daily load failed: Databricks wouldn't start compute (*RESOURCE_EXHAUSTED*) | Limit | Closed |
+| [47](#issue-47) | 2026-11-10 | Lakehouse | The daily load failed: Databricks wouldn't start compute (*RESOURCE_EXHAUSTED*); again on 14, 15 and 20 November | Limit | Closed: cause found 2026-11-20 |
 | [46](#issue-46) | 2026-11-05 | Markets | A verdict said *no pattern* about years that hardly had the moves | Bug | Fixed |
 | [44](#issue-44) | 2026-11-02 | Markets | Patterns showed fades as held up without counting funding | Bug | Fixed |
 | [43](#issue-43) | 2026-11-02 | Lakehouse | Five markets with non-Latin names were never loaded | Bug | Fixed |
@@ -73,26 +73,43 @@ The entries before 2026-10-31 were written afterwards, from the records of the w
   landing files into bronze* with `Failed to create a cluster because you've exceeded resource limits:
   RESOURCE_EXHAUSTED: Cannot create the resource, please try again later.` The log job couldn't write the run to the
   ETL log tables either. Earlier, at 19:02 UTC, the SQL warehouse had already refused a read-only query (*The request
-  could not be processed by the warehouse*). The Markets page stayed on 7 November.
-- **Why:** Databricks refused to start any compute for the workspace, from at least 19:02 UTC on 9 November until
-  sometime between 23:08 and 00:35 UTC. Free Edition stops compute for the rest of the day when its daily fair-use
-  limit is reached, and publishes neither the limit nor when it resets. MEDUSA's own use wasn't unusual:
-  `system.billing.usage` shows 3.9 to 6.6 DBUs a day from 5 to 8 November, storage included, with no spike, and
-  nothing but storage for 9 November (read at 00:50 UTC on 10 November; its rows can arrive hours late).
-  Databricks' status page lists no incident. So the refusal came from Databricks' side, and what set it off isn't
-  known.
+  could not be processed by the warehouse*). The Markets page stayed on 7 November. It happened again, the same
+  way, on 14 and 15 November (runs 35 and 36; the page stayed on 12 November) and on 20 November (run 41; the page
+  stayed on 18 November).
+- **Why:** Databricks blocks compute for a workspace nobody has used on the website for about 4 days, and lifts
+  the block when someone logs in there. Databricks doesn't document this. It was found on 20 November by
+  comparing the four refusals with the website logins in Databricks' audit log (`system.access.audit`, action
+  `oidcBrowserLogin`) and with what used the SQL warehouse (`system.query.history`):
+  - Before 9 November, the last website login was on 4 November at 11:41 UTC, and the last hands-on work a job
+    started by hand early on 5 November, 4.7 days before the refusal.
+  - Runs worked up to 3.8 days after the last hands-on use and were refused from 4.2 days. The daily runs from
+    GitHub didn't keep the workspace open.
+  - The block never cleared by itself, and each time it cleared within minutes of a login: at 00:33 UTC on
+    10 November, 16:52 on 16 November and about 23:36 on 20 November.
+  - It wasn't MEDUSA's use (3.9 to 6.6 DBUs a day, the same on good and bad days; on 14 November nothing had run
+    before the refused run), the time of day, the code or the tokens' permissions.
+
+  The first explanation, written on 10 November, was Free Edition's daily fair-use limit. That was wrong: the
+  usage was too small and the block didn't end with the day. The full evidence is in the runbook's
+  [When Databricks blocks compute](../lakehouse/docs/operations.md#when-databricks-blocks-compute).
 - **Change:** nothing in the code. Nothing was lost: the day's files stayed in the landing volume, bronze reads
-  every file it hasn't read yet, and the copy of MEDUSA's failures continues from the last id it copied. The
-  runbook has a row for this error, an incident row, and *Costs and limits* now says what a refusal looks like, how
-  long this one lasted and how to see what used compute.
+  every file it hasn't read yet, and the copy of MEDUSA's failures continues from the last id it copied. On
+  20 November the runbook gained the section *When Databricks blocks compute* (what you see, what to do, how to
+  prevent it, the evidence and the queries to check it again), a line under *The daily run* to log in at least
+  every 3 days, the corrected row for this error, and incident rows for 9, 14 and 20 November.
 - **Checked:** a run started by hand at 00:29 UTC (run 29) loaded nothing, as it should: it was for 9 November,
-  which Binance hadn't published yet. Run 28 with **Re-run failed jobs** at 00:35 UTC on 10 November: bronze in
-  1 min 18 s, silver and gold built and tested, published to MEDUSA, the run written to the ETL log tables and
-  MEDUSA's failures copied. **Lakehouse log run** from 9 November then added the runs the log tables had missed
-  (run 28's first attempt and run 29).
-- **State:** closed. If it happens again: wait a few hours, then **Re-run failed jobs** on that run (not **Run
-  workflow**, which starts a new run for another day), or leave it to the next daily run, which takes both days
-  through.
+  which Binance hadn't published yet. Run 28 with **Re-run failed jobs** at 00:35 UTC on 10 November, two minutes
+  after the owner's website login (which, it turned out, is what lifted the block): bronze in 1 min 18 s, silver
+  and gold built and tested, published to MEDUSA, the run written to the ETL log tables and MEDUSA's failures
+  copied. **Lakehouse log run** from 9 November then added the runs the log tables had missed (run 28's first
+  attempt and run 29). After the login of 16 November, that night's run took 13, 14 and 15 November through. On
+  20 November a read-only `SELECT 1` was refused at 23:32 UTC; the owner logged in at about 23:36 (the page asked
+  to contact the admin to unblock, and the workspace link under the message opened the workspace), and the same
+  `SELECT 1` worked at 23:37 in the SQL editor and from the command line 12 seconds later.
+- **State:** closed, cause found on 20 November. To prevent it, log in to the Databricks website at least every
+  3 days. If it happens anyway: log in, check that `SELECT 1` works, then **Re-run failed jobs** on that run (not
+  **Re-run all jobs** or **Run workflow**, which download a different day after midnight UTC), or leave it to the
+  next daily run, which takes every waiting day through.
 
 <a id="issue-46"></a>
 ### 46. A verdict said *no pattern* about years that hardly had the moves
