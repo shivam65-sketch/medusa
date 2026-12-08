@@ -36,7 +36,10 @@ For each coin and day the script:
 4. writes a line in the day's manifest (`manifests/date=…/manifest.csv`): dataset, coin, `saved` or
    `missing`, the file name and Binance's fingerprint.
 
-The workflow then copies the folder to the volume with `databricks fs cp -r`. The folder names
+The workflow then copies the folder to the volume with
+[`upload_landing.sh`](../../ingest/upload_landing.sh) (`databricks fs cp -r`): the candles and
+metrics first, the manifests only after all of them are in, so a half-finished upload never marks a
+day as finished. The folder names
 `date=YYYY-MM-DD` and `month=YYYY-MM` are deliberate: bronze reads them as a column.
 
 Two scripts can add files to the landing later. Both save files bronze will read as new ones:

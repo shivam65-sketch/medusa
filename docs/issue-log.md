@@ -16,6 +16,7 @@ The entries before 2026-10-31 were written afterwards, from the records of the w
 
 | Id | Reported | Area | What was seen | Kind | State |
 |---|---|---|---|---|---|
+| [48](#issue-48) | 2026-11-27 | Lakehouse | The daily load failed at the upload (*Upload failed 3 times*) on 26, 27 and 29 November and 2, 4 and 6 December; four days lost most of their metrics | Bug | Fixed 2026-12-08 |
 | [47](#issue-47) | 2026-11-10 | Lakehouse | The daily load failed: Databricks wouldn't start compute (*RESOURCE_EXHAUSTED*); again on 14, 15 and 20 November | Limit | Closed: cause found 2026-11-20 |
 | [46](#issue-46) | 2026-11-05 | Markets | A verdict said *no pattern* about years that hardly had the moves | Bug | Fixed |
 | [44](#issue-44) | 2026-11-02 | Markets | Patterns showed fades as held up without counting funding | Bug | Fixed |
@@ -64,6 +65,82 @@ The entries before 2026-10-31 were written afterwards, from the records of the w
 | [1](#issue-1) | 2026-09-27 | Local copy | The app kept loading and never opened | Setup | Closed |
 
 ## Details
+
+<a id="issue-48"></a>
+### 48. The daily load failed at the upload, and four days lost most of their metrics
+
+- **Seen:** the scheduled daily loads of 26 and 27 November (runs 47 and 48, which load 25 and 26 November) started
+  at 22:27 and 22:09 UTC, about nine hours after their 13:23 schedule. Both times the download passed and *Upload to
+  the landing volume* failed all 3 tries. Run 47's log ended with `Error: Put
+  "…/api/2.0/fs/directories/Volumes/market/landing/binance/manifests": context canceled` and `Upload failed 3 times.`
+  The recheck and the transform were skipped; only the log job ran. The landing volume was left with 585 of 904
+  candle files for 25 November and 750 for 26 November, and no metrics files or manifest for either. The Markets page
+  stayed on 24 November. It happened again on 29 November and 2, 4 and 6 December (runs 51, 54, 56 and 58). On
+  8 December the Markets page said the lakehouse was days behind, and the landing volume showed four days, 28 November
+  and 1, 3 and 5 December, with every candle file and a manifest but only 192, 287, 460 and 108 of about 780 metrics
+  files.
+- **Why:** Databricks' file service, which the upload writes through, answered `500` (its own internal error) to
+  bursts of uploads, three times in each run. Databricks' audit log (`system.access.audit`, service `filesystem`)
+  shows it:
+  - Run 47: 2,526 calls, 36 answered 500 (21 file writes, 15 folder checks). Run 48: 2,966 calls, 34 answered 500
+    (18 file writes, 16 folder checks).
+  - Each burst hit about 10 of the 16 uploads in progress at the same moment (in run 48, 9, 14 and 11 calls in the
+    same millisecond, at 22:10:12, 22:10:56 and 22:11:58 UTC). The service dropped everything in progress at once;
+    the files themselves were fine.
+  - `databricks fs cp` stops at its first failed file (*context canceled* is the command cancelling its other
+    uploads, not the cause), and each try starts again from the first of about 1,700 files, which takes about 50
+    seconds without errors. A burst came 2 to 18 seconds into every try.
+  - It was on Databricks' side: the command-line tool is pinned (v1.21.0), Databricks logged the same version every
+    day, and 50 minutes after run 48 the same upload, 16 files at a time, went through without an error. It wasn't
+    the 4-day block of [issue 47](#issue-47) either: the last website logins were on 25 November at 10:07 and
+    26 November at 23:15 UTC.
+  - Worth knowing: Databricks changed the service around 23–24 November. Until 22 November every folder check
+    answered 500 and the tool carried on regardless; since 24 November they answer 200.
+  - It wasn't a one-off: 6 of the 11 runs that reached the upload from 26 November to 6 December failed. Every
+    failed run had exactly 3 bursts, one in each try, and every good run none.
+
+  The recheck would have loaded 25 November again in run 48, but it only runs after that run's own day uploads.
+
+  Two faults of ours turned the failed uploads into lost data:
+  - **The manifest went up too early.** A day's manifest is the recheck's sign that the day finished loading, and
+    the recheck never loads a day with a manifest again. `databricks fs cp -r` goes through the folders in
+    alphabetical order: `klines_1m`, then `manifests`, then `metrics`. Run 47 broke during the candles, before the
+    manifest, so the recheck loaded 25 November again in full. The four later failures broke during the metrics,
+    after the manifest, so the recheck skipped those days and their missing metrics were never loaded.
+  - **Gold rebuilt only days with new candles.** After the missing files were loaded again (below), bronze and
+    `silver.fct_metrics_5m` were complete, but `gold.coin_daily` still showed 192, 287, 460 and 108 coins with
+    metrics. It rebuilds only the days that got new candles; the candle files were loaded again under the same
+    names, which bronze skips, so only metrics were new. The same would have happened to a metrics file that
+    appears late and is loaded by the recheck.
+- **Change:** on 27 November, nothing in the code. On 8 December:
+  - `lakehouse/ingest/upload_landing.sh` uploads the landing folder with the manifests set aside, then the
+    manifests, only if everything else went in. A failed try is retried twice, as before. All four workflows that
+    upload use it: the daily load and its recheck, the backfill (through the load), the history and the repair.
+  - `gold.coin_daily` also rebuilds the days that got new metrics. Candles and metrics loaded in the same bronze
+    update share one load time, so an ordinary day isn't picked twice.
+  - [ADR-023](../lakehouse/docs/decisions.md#adr-023-re-check-loaded-days-against-binance-for-a-week) is amended;
+    the runbook has a row for this error under
+    [When the daily run fails](../lakehouse/docs/operations.md#when-the-daily-run-fails) and two incident rows; the
+    lineage pages say how the upload and `coin_daily` work now.
+- **Checked:** **Run workflow** with the day 2026-11-26, started by hand at 22:58 UTC on 27 November (run 49), was
+  green in 11 minutes. The load uploaded 26 November's 1,681 files in 47 seconds, first try, without an error. The
+  recheck found 25 November without a manifest, downloaded it again and uploaded its 1,681 files, also without an
+  error. Bronze, silver and gold were built and tested, and published to MEDUSA. The landing volume then had 904
+  candle files, 776 metrics files and a manifest for both days, and `gold.data_health` shows both with 904 coins,
+  `complete`.
+
+  On 7 December, **Run workflow** for 6 December (run 59) took 5 and 6 December through, and **Lakehouse backfill**
+  from 28 November to 5 December loaded the missing metrics files: bronze and silver then had 778 or 781 coins
+  with metrics on every day, with no duplicate rows. Before the change was pushed:
+  - The upload script ran on a computer against a stand-in for the `databricks` command: a normal day, a failed
+    data upload, a failed manifest upload, three failures, a recheck with only a manifest, nothing to upload, and
+    months without a manifest. Each time the manifests went in a second copy, only after the first had worked.
+  - The new `coin_daily` query, run read-only against the real tables, picked out exactly 28 November and 1, 3
+    and 5 December and the day after each, with 778 or 781 coins with metrics and the same 906 or 909 rows.
+- **State:** fixed on 8 December; the first transform after the push rebuilds the four days in gold. If an upload
+  fails again: **Run workflow** with the failed day typed in; its recheck also loads any other day of the last week
+  that has no manifest. Not **Re-run failed jobs** after midnight UTC: it loads "yesterday" counted from the moment
+  it runs, which is a different day.
 
 <a id="issue-47"></a>
 ### 47. The daily load failed: Databricks wouldn't start compute

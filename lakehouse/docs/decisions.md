@@ -30,7 +30,7 @@ entry replaces it and the old one is marked *Superseded*.
 | 020 | [Long history from Binance's monthly hourly files](#adr-020-long-history-from-binances-monthly-hourly-files) | Accepted |
 | 021 | [Load a day only after Binance has finished publishing it](#adr-021-load-a-day-only-after-binance-has-finished-publishing-it) | Accepted; replaces the 06:00 UTC time in ADR-003 |
 | 022 | [Judge the evidence by days and on held-back years](#adr-022-judge-the-evidence-by-days-and-on-held-back-years) | Accepted |
-| 023 | [Re-check loaded days against Binance for a week](#adr-023-re-check-loaded-days-against-binance-for-a-week) | Accepted |
+| 023 | [Re-check loaded days against Binance for a week](#adr-023-re-check-loaded-days-against-binance-for-a-week) | Accepted; amended 2026-12-08 |
 | 024 | [A write-only endpoint for the serving copy](#adr-024-a-write-only-endpoint-for-the-serving-copy) | Accepted; builds ADR-013 |
 | 025 | [The scanner is for signed-in accounts](#adr-025-the-scanner-is-for-signed-in-accounts) | Accepted; replaces "public" in ADR-013; caching superseded by ADR-026 |
 | 026 | [The scanner's answer is kept ready-made in Workers KV](#adr-026-the-scanners-answer-is-kept-ready-made-in-workers-kv) | Accepted; replaces the caching in ADR-025 |
@@ -414,7 +414,8 @@ rules; changing a threshold after looking at them would turn them into in-sample
 
 ## ADR-023: Re-check loaded days against Binance for a week
 
-**Status:** Accepted, 2026-10-23
+**Status:** Accepted, 2026-10-23; amended 2026-12-08 (the manifest goes up last, and gold rebuilds a
+day that got only metrics)
 
 **Context:** Binance can rewrite a day's files after first publishing them: on 2026-10-21 it rewrote
 every 1-minute candle file of 2026-10-20 at 11:55, after some of them had been published earlier.
@@ -436,6 +437,16 @@ landing files are gzipped CSV, so their original fingerprint can't be recomputed
   reported.
 - Silver already keeps the newest row for each coin and minute (or 5 minutes), so corrected values
   replace the old ones, and the incremental hourly and daily models rebuild the days touched.
+- **Amended 2026-12-08** ([issue 48](../../docs/issue-log.md#issue-48)). Two gaps showed when uploads
+  failed halfway:
+  - A manifest is the recheck's sign that a day finished, but `databricks fs cp -r` uploaded it
+    second (klines_1m, manifests, metrics). Four uploads that broke during the metrics left it behind,
+    so the recheck skipped those days and about 300 to 670 coins' metrics were never loaded. Now
+    `ingest/upload_landing.sh` uploads the manifests only after every other file is in, in all four
+    workflows that upload.
+  - `gold.coin_daily` rebuilt only days that got new candles, so metrics that arrived on their own
+    (filled in later, or a file that appeared late) reached silver but not gold. It now also rebuilds
+    the days that got new metrics.
 
 **Consequences:** A rewrite within a week is picked up automatically on the next daily run, at the
 cost of about 12,700 small checksum requests a day (one to two minutes). Older days are not

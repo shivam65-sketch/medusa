@@ -11,8 +11,11 @@
 -- Gold: one row per coin per UTC day. The main table the dashboards read.
 -- Returns and changes are fractions: 0.05 means +5%.
 --
--- Incremental: a run rebuilds every day that got new candles, and the day after each of them,
--- because a day's return depends on the previous day's close.
+-- Incremental: a run rebuilds every day that got new candles or new metrics, and the day after each
+-- of them, because a day's return depends on the previous day's close. Metrics can arrive on their
+-- own, after the day's candles: a day loaded again to fill in missing metrics files (issue 48).
+-- Candles and metrics loaded in the same bronze update share one load time, so a normal day isn't
+-- picked twice.
 
 with
 {% if is_incremental() %}
@@ -20,6 +23,10 @@ new_days as (
     select distinct candle_date as d
     from {{ ref('fct_candle_1h') }}
     where last_bronze_loaded_at > (select max(last_bronze_loaded_at) from {{ this }})
+    union
+    select distinct metric_date as d
+    from {{ ref('fct_metrics_5m') }}
+    where bronze_loaded_at > (select max(last_bronze_loaded_at) from {{ this }})
 ),
 
 target_days as (

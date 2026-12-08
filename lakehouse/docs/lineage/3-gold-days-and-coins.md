@@ -18,8 +18,9 @@ line: the minute candles since 18 September 2026 and the hours and days made fro
 **One row per** coin and UTC day. **Built from** `fct_candle_1h` (prices, volumes, completeness),
 `fct_candle_1m` (volatility) and `fct_metrics_5m` (open interest and ratios). **Which rows:** every coin with
 an hour that day, traded or not. **Refreshed** incrementally: a run rebuilds every day that received new
-hours, **and the day after each**, because a day's return needs the day before's close. It reads the hours
-of the day before as well.
+hours or new 5-minute metrics, **and the day after each**, because a day's return needs the day before's
+close. It reads the hours of the day before as well. Metrics alone count since 2026-12-08: a day whose
+missing metrics files were loaded later used to keep its old open interest ([issue 48](../../../docs/issue-log.md#issue-48)).
 
 ```sql
 new_days    = days in fct_candle_1h with last_bronze_loaded_at newer than this table's newest

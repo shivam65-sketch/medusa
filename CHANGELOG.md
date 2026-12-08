@@ -5,6 +5,8 @@ app's menu and on the sign-in page); each release adds a section here with the s
 
 ## Unreleased
 
+- Market data lakehouse: a day's manifest is uploaded last, after every candle and metrics file, so an upload that fails halfway no longer marks the day as finished; and `gold.coin_daily` also rebuilds days that got new metrics. Four days (28 November, 1, 3 and 5 December 2026) had lost most of their metrics this way (issue 48).
+
 ## 1.9.0 (2026-11-10)
 
 Markets gains a third view and MEDUSA a new page. **Insights** draws every unusual move since 2020 and what came next, with a playbook for the markets unusual right now; **Today** gains a Breakout watch and a Bad day for each market; and the new **Risk** page shows the trend rule now and in history, position sizing tools, and a version of the rule sized for a small account with a record of every day from 10 November 2026. Behind them, the market data lakehouse gets operations logs, a catalog for each kind of data, a check and a repair for a missing day, and two guides in plain words: how every column is made, and every element of the Markets page explained.
