@@ -137,8 +137,13 @@ The entries before 2026-10-31 were written afterwards, from the records of the w
     months without a manifest. Each time the manifests went in a second copy, only after the first had worked.
   - The new `coin_daily` query, run read-only against the real tables, picked out exactly 28 November and 1, 3
     and 5 December and the day after each, with 778 or 781 coins with metrics and the same 906 or 909 rows.
-- **State:** fixed on 8 December; the first transform after the push rebuilds the four days in gold. If an upload
-  fails again: **Run workflow** with the failed day typed in; its recheck also loads any other day of the last week
+
+  Live: commit `13984c3`, then **Lakehouse transform** by hand (run 20, 00:13 UTC on 8 December, 3 min 17 s, every
+  test passed, published to MEDUSA). `gold.data_health` now shows 778 coins with metrics on 28 November and
+  1 December and 781 on 3 and 5 December, like the days around them; `coin_daily` still has one row per coin and day
+  (906 or 909); and the market's open interest in `gold.market_daily` runs 19.7 to 20.9 billion USDT across those
+  days, with no dip.
+- **State:** fixed on 8 December. If an upload fails again: **Run workflow** with the failed day typed in; its recheck also loads any other day of the last week
   that has no manifest. Not **Re-run failed jobs** after midnight UTC: it loads "yesterday" counted from the moment
   it runs, which is a different day.
 
