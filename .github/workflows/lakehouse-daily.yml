@@ -11,7 +11,8 @@ on:
     # and its 1-minute candles around 08:00-12:00 UTC (measured 14-20 Oct 2026). If a day still
     # isn't complete, the download step stops before uploading anything; run it again later.
     # Not on the hour: GitHub delays scheduled runs most at the start of each hour (the 06:00 and
-    # 13:00 runs of 21 and 22 Oct started 5h18m and 4h43m late).
+    # 13:00 runs of 21 and 22 Oct started 5h18m and 4h43m late). In December 2026 they started
+    # 11 to 17 hours late, after midnight UTC; the day job below allows for that (issue 49).
     - cron: "23 13 * * *"
   workflow_dispatch:       # adds a "Run workflow" button on GitHub
     inputs:
@@ -31,17 +32,51 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Which day to load. A scheduled run loads the day before the day it was scheduled for. GitHub
+  # sometimes starts the 13:23 run many hours late, after midnight UTC; "yesterday" would then be
+  # a day Binance hasn't published yet (issue 49). So a scheduled run that starts before 13:23 is
+  # the previous day's run, and loads the day before yesterday. A run by hand loads the day typed
+  # in, or yesterday.
+  day:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      date: ${{ steps.pick.outputs.date }}
+    steps:
+      - name: Pick the day
+        id: pick
+        env:
+          DAY: ${{ inputs.date }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          now=$((10#$(date -u +%H%M)))
+          if [ -n "$DAY" ]; then
+            day="$DAY"
+          elif [ "$EVENT" = "schedule" ] && [ "$now" -lt 1323 ]; then
+            day=$(date -u -d "-2 days" +%F)
+            echo "::notice title=Started late::This is yesterday's scheduled run, started after midnight UTC; loading $day."
+          else
+            day=$(date -u -d "-1 day" +%F)
+          fi
+          echo "Loading $day"
+          echo "date=$day" >> "$GITHUB_OUTPUT"
+
   load:
+    needs: day
     uses: ./.github/workflows/lakehouse-load-day.yml
     with:
-      date: ${{ inputs.date || '' }}
+      date: ${{ needs.day.outputs.date }}
     secrets: inherit
 
   # Binance sometimes rewrites a day's files after publishing them. Compare the previous 7 days'
   # manifests (each file's fingerprint when it was loaded) with Binance now, and load any file that
   # changed or appeared since (ADR-023).
+  # It runs even when the load failed (a day not ready yet, an upload error), so the days before
+  # still catch up; until 2026-12-16 it ran only after a good load, and a week of failed loads
+  # left a week of missing days (issue 49).
   recheck:
     needs: load
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
@@ -50,6 +85,8 @@ jobs:
     env:
       DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
       DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+    outputs:
+      uploaded: ${{ steps.changes.outputs.found }}
     steps:
       - name: Get the code
         uses: actions/checkout@v7
@@ -96,27 +133,39 @@ jobs:
             fi
           done
 
+      # Tells the transform whether the recheck brought anything new.
+      - name: Anything to upload?
+        id: changes
+        run: |
+          if [ -n "$(find ../data/landing -type f -print -quit 2>/dev/null)" ]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
       # The same upload as the load: manifests last, retried twice (upload_landing.sh). It says
       # "Nothing to upload." when nothing changed.
       - name: Upload changed files
         run: bash upload_landing.sh 8
 
-  # Only after the upload succeeded: bronze, then dbt (silver and gold). A failed recheck doesn't
-  # hold back the new day; it still fails the run, so GitHub's failure email goes out.
+  # Bronze, then dbt (silver and gold), when something new went in: the load's day, or days the
+  # recheck caught up while the load failed. A failed recheck doesn't hold back the new day, and a
+  # failed load doesn't hold back the days caught up; either still fails the run, so GitHub's
+  # failure email goes out.
   transform:
     needs: [load, recheck]
-    if: ${{ !cancelled() && needs.load.result == 'success' }}
+    if: ${{ !cancelled() && (needs.load.result == 'success' || (needs.recheck.result == 'success' && needs.recheck.outputs.uploaded == 'true')) }}
     uses: ./.github/workflows/lakehouse-transform.yml
     secrets: inherit
 
   # Last, whatever happened: this run, its jobs, steps and errors into the ETL log tables (ops.logs.etl_*),
   # and MEDUSA's failures since the last copy into ops.logs.app_events (step 31).
   log:
-    needs: [load, recheck, transform]
+    needs: [day, load, recheck, transform]
     if: ${{ always() }}
     uses: ./.github/workflows/lakehouse-log-run.yml
     with:
-      data_date: ${{ inputs.date || 'yesterday' }}
+      data_date: ${{ needs.day.outputs.date || inputs.date || 'yesterday' }}
       run_inputs: ${{ toJSON(inputs) }}
       ship_app_events: true
     secrets: inherit

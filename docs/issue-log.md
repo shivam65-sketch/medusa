@@ -16,7 +16,7 @@ The entries before 2026-10-31 were written afterwards, from the records of the w
 
 | Id | Reported | Area | What was seen | Kind | State |
 |---|---|---|---|---|---|
-| [49](#issue-49) | 2026-12-16 | Lakehouse | The daily load failed every day from 8 to 16 December; the Markets page stopped at 6 December | Bug | Data back to 14 December; upload fix ready 2026-12-16; late starts **open** |
+| [49](#issue-49) | 2026-12-16 | Lakehouse | The daily load failed every day from 8 to 16 December; the Markets page stopped at 6 December | Bug | Data back to 14 December; upload fix live 2026-12-16; late-start fix 2026-12-16 |
 | [48](#issue-48) | 2026-11-27 | Lakehouse | The daily load failed at the upload (*Upload failed 3 times*) on 26, 27 and 29 November and 2, 4 and 6 December; four days lost most of their metrics | Bug | Fixed 2026-12-08 |
 | [47](#issue-47) | 2026-11-10 | Lakehouse | The daily load failed: Databricks wouldn't start compute (*RESOURCE_EXHAUSTED*); again on 14, 15 and 20 November | Limit | Closed: cause found 2026-11-20 |
 | [46](#issue-46) | 2026-11-05 | Markets | A verdict said *no pattern* about years that hardly had the moves | Bug | Fixed |
@@ -91,21 +91,26 @@ The entries before 2026-10-31 were written afterwards, from the records of the w
     4 files at a time in a backfill, so four days send 16 at once and three days 12. Three days at once (backfill
     runs 8 to 10) went through every time; the daily load, which sends 16 at once, failed again (run 68). The
     retries waited 30 and 60 seconds, which fell inside a bad spell of 2 to 3 minutes.
-- **Change:** on 16 December:
+- **Change:** on 16 December (commit `2b4aaa7`):
   - The daily load, its recheck and the repair upload 8 files at a time instead of 16; the backfill loads 2 days at
     a time instead of 4 (8 at once); the history 2 years of 4 files each.
   - `upload_landing.sh` waits 2 and then 4 minutes before its retries, instead of 30 and 60 seconds.
-  - Not changed yet: a run that starts after midnight still asks for a day that isn't ready, and still skips the
-    recheck.
+  - Then, for the late starts: the daily load has a first job, `day`, that picks the day to load. A scheduled
+    run that starts before 13:23 UTC is the previous day's run (GitHub has never started one a whole day late),
+    so it loads the day before yesterday, the day it was scheduled for. A run by hand still loads the day typed
+    in, or yesterday.
+  - The recheck runs even when the load failed, and the transform runs when either the load or the recheck
+    uploaded something. A day the load missed is caught up by the next run's recheck instead of staying missing.
 - **Checked:** the data, before the change. Backfill runs 8, 9 and 10 (10 to 12, 7 to 9 and 13 December, at most
   12 files at once) went through and ran the transform. `gold.data_health` then had every day from 7 to
   14 December with all candles complete (913 coins from 8 December, when 4 coins were listed) and 781 or 785 coins
   with metrics; `gold.market_daily` has 772 to 776 trading coins on each of those days. The change: the upload
   script ran on a computer against a stand-in for the `databricks` command (a normal day, one failed try, three
   failed tries), sending 8 at a time and waiting 2 and 4 minutes; every workflow file still reads as valid YAML.
-- **State:** the data is back to 14 December. The upload change is ready, not yet live. Late starts are **open**.
-  Until they're fixed, if a scheduled run fails with *NOT READY*: **Run workflow** with the missed day typed in, or
-  **Lakehouse backfill** for several days.
+  The day rule was tried for start times 00:11, 04:28, 09:59, 13:22 (day before yesterday), 13:23 and 21:30
+  (yesterday), a run by hand at 03:00 (yesterday) and a run by hand with a day typed in (that day).
+- **State:** the data is back to 14 December. The upload change is live (`2b4aaa7`), not yet tried on a real run.
+  The late-start change is ready, not yet live.
 
 <a id="issue-48"></a>
 ### 48. The daily load failed at the upload, and four days lost most of their metrics

@@ -7,6 +7,7 @@ app's menu and on the sign-in page); each release adds a section here with the s
 
 - Market data lakehouse: a day's manifest is uploaded last, after every candle and metrics file, so an upload that fails halfway no longer marks the day as finished; and `gold.coin_daily` also rebuilds days that got new metrics. Four days (28 November, 1, 3 and 5 December 2026) had lost most of their metrics this way (issue 48).
 - Market data lakehouse: uploads send 8 files at a time instead of 16 (the backfill loads 2 days at a time), and a failed upload waits 2 and then 4 minutes before trying again; 16 at once brought on Databricks' file-service errors, which kept the load failing from 8 to 16 December 2026 (issue 49).
+- Market data lakehouse: a scheduled daily load that GitHub starts after midnight UTC loads the day it was scheduled for, not a day Binance hasn't published yet; and the recheck runs even when the load fails, so a missed day is caught up by the next run (issue 49).
 
 ## 1.9.0 (2026-11-10)
 

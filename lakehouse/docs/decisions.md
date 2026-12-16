@@ -30,7 +30,7 @@ entry replaces it and the old one is marked *Superseded*.
 | 020 | [Long history from Binance's monthly hourly files](#adr-020-long-history-from-binances-monthly-hourly-files) | Accepted |
 | 021 | [Load a day only after Binance has finished publishing it](#adr-021-load-a-day-only-after-binance-has-finished-publishing-it) | Accepted; replaces the 06:00 UTC time in ADR-003 |
 | 022 | [Judge the evidence by days and on held-back years](#adr-022-judge-the-evidence-by-days-and-on-held-back-years) | Accepted |
-| 023 | [Re-check loaded days against Binance for a week](#adr-023-re-check-loaded-days-against-binance-for-a-week) | Accepted; amended 2026-12-08 |
+| 023 | [Re-check loaded days against Binance for a week](#adr-023-re-check-loaded-days-against-binance-for-a-week) | Accepted; amended 2026-12-08 and 2026-12-16 |
 | 024 | [A write-only endpoint for the serving copy](#adr-024-a-write-only-endpoint-for-the-serving-copy) | Accepted; builds ADR-013 |
 | 025 | [The scanner is for signed-in accounts](#adr-025-the-scanner-is-for-signed-in-accounts) | Accepted; replaces "public" in ADR-013; caching superseded by ADR-026 |
 | 026 | [The scanner's answer is kept ready-made in Workers KV](#adr-026-the-scanners-answer-is-kept-ready-made-in-workers-kv) | Accepted; replaces the caching in ADR-025 |
@@ -415,7 +415,7 @@ rules; changing a threshold after looking at them would turn them into in-sample
 ## ADR-023: Re-check loaded days against Binance for a week
 
 **Status:** Accepted, 2026-10-23; amended 2026-12-08 (the manifest goes up last, and gold rebuilds a
-day that got only metrics)
+day that got only metrics) and 2026-12-16 (the recheck runs even when the load fails)
 
 **Context:** Binance can rewrite a day's files after first publishing them: on 2026-10-21 it rewrote
 every 1-minute candle file of 2026-10-20 at 11:55, after some of them had been published earlier.
@@ -447,6 +447,12 @@ landing files are gzipped CSV, so their original fingerprint can't be recomputed
   - `gold.coin_daily` rebuilt only days that got new candles, so metrics that arrived on their own
     (filled in later, or a file that appeared late) reached silver but not gold. It now also rebuilds
     the days that got new metrics.
+- **Amended 2026-12-16** ([issue 49](../../docs/issue-log.md#issue-49)). The recheck ran only after a
+  good load, so from 8 to 15 December, when every load failed (GitHub started the runs after midnight
+  UTC and they asked for a day not yet published), nothing caught up and a week went missing. The
+  recheck now runs even when the load fails, and the transform runs when either of them uploaded
+  something. A scheduled run that starts before 13:23 UTC loads the day before yesterday, the day it was
+  scheduled for, so a late start no longer asks for a day Binance hasn't published.
 
 **Consequences:** A rewrite within a week is picked up automatically on the next daily run, at the
 cost of about 12,700 small checksum requests a day (one to two minutes). Older days are not
