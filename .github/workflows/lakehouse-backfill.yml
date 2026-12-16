@@ -54,13 +54,14 @@ jobs:
               out.write("dates=" + json.dumps(dates) + "\n")
           print(f"{days} days: {dates[0]} to {dates[-1]}")
 
-  # One job per day, four at a time; one failed day doesn't stop the others.
-  # Each job uploads 4 files at a time, so all four together send no more than one daily load
-  # (16 at once). With 16 each, Databricks turned the uploads away.
+  # One job per day, two at a time; one failed day doesn't stop the others.
+  # Each job uploads 4 files at a time, so both together send no more than one daily load
+  # (8 at once). With 16 each, and later with 4 days of 4 (16 in all), Databricks turned the
+  # uploads away (issues 48 and 49); 3 days of 4 (12) went through.
   load:
     needs: days
     strategy:
-      max-parallel: 4
+      max-parallel: 2
       fail-fast: false
       matrix:
         date: ${{ fromJSON(needs.days.outputs.dates) }}

@@ -99,7 +99,7 @@ jobs:
       # The same upload as the load: manifests last, retried twice (upload_landing.sh). It says
       # "Nothing to upload." when nothing changed.
       - name: Upload changed files
-        run: bash upload_landing.sh 16
+        run: bash upload_landing.sh 8
 
   # Only after the upload succeeded: bronze, then dbt (silver and gold). A failed recheck doesn't
   # hold back the new day; it still fails the run, so GitHub's failure email goes out.

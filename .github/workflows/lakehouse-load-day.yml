@@ -16,7 +16,7 @@ on:
         description: "Files uploaded at the same time. The backfill lowers it, because it runs several days at once."
         type: number
         required: false
-        default: 16
+        default: 8
 
 # The job only reads the repository; it never writes to it.
 permissions:
@@ -49,8 +49,9 @@ jobs:
         uses: databricks/setup-cli@v1.21.0
 
       # The day's manifest goes up last, only after every candle and metrics file is in, so a
-      # failed upload never marks the day as finished (issue 48). A failed try is retried twice,
-      # waiting 30 and then 60 seconds (upload_landing.sh).
+      # failed upload never marks the day as finished (issue 48). Eight files at a time: at 16,
+      # Databricks turned uploads away (issue 49). A failed try is retried twice,
+      # waiting 2 and then 4 minutes (upload_landing.sh).
       - name: Upload to the landing volume
         env:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}

@@ -72,7 +72,7 @@ jobs:
         env:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
-        run: bash upload_landing.sh 16
+        run: bash upload_landing.sh 8
 
   # Only after a repair that uploaded: bronze, then dbt (silver and gold), then MEDUSA's copy.
   transform:

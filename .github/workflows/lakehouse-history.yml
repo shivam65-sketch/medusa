@@ -56,7 +56,8 @@ jobs:
           print(f"{len(years)} years: {years[0]} to {years[-1]}")
 
   # One job per year, two at a time; one failed year doesn't stop the others.
-  # Each job uploads 8 files at a time, so both together send 16 at once, like one daily load.
+  # Each job uploads 4 files at a time, so both together send 8 at once, like one daily load
+  # (issue 49: 16 at once brought on Databricks errors).
   load:
     needs: years
     runs-on: ubuntu-latest
@@ -92,7 +93,7 @@ jobs:
         env:
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
-        run: bash upload_landing.sh 8
+        run: bash upload_landing.sh 4
 
   # Once every year has uploaded: bronze, then dbt. If a year failed, this doesn't run; run that
   # year again, then start "Lakehouse transform" by hand.

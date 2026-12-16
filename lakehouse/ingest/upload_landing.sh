@@ -9,14 +9,15 @@
 # leaves no manifest, and the next daily run loads that day again in full.
 #
 # Databricks can turn requests away (error 500, in bursts). The upload is safe to repeat
-# (--overwrite writes the same checked files again), so a failed try is retried twice, waiting 30
-# and then 60 seconds.
+# (--overwrite writes the same checked files again), so a failed try is retried twice, waiting 2
+# and then 4 minutes: the bursts can last 2-3 minutes, and shorter waits all fell inside one
+# (issue 49). More than about 12 files at the same time brought the bursts on, so callers send 8.
 #
 # Run from lakehouse/ingest, signed in to Databricks (DATABRICKS_HOST and DATABRICKS_TOKEN):
-#   bash upload_landing.sh 16        (16 = files uploaded at the same time)
+#   bash upload_landing.sh 8         (8 = files uploaded at the same time)
 set -u
 
-concurrency="${1:-16}"
+concurrency="${1:-8}"
 target="dbfs:/Volumes/market/landing/binance"
 
 has_files() { [ -d "$1" ] && [ -n "$(find "$1" -type f -print -quit)" ]; }
@@ -48,8 +49,8 @@ for attempt in 1 2 3; do
     exit 0
   fi
   if [ "$attempt" -lt 3 ]; then
-    echo "Upload attempt $attempt failed; trying again in $((attempt * 30)) seconds."
-    sleep $((attempt * 30))
+    echo "Upload attempt $attempt failed; trying again in $((attempt * 2)) minutes."
+    sleep $((attempt * 120))
   fi
 done
 echo "Upload failed 3 times."
